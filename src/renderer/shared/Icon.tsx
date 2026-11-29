@@ -13,6 +13,44 @@ const PATHS = {
     </>
   ),
   line: <path d="M5 19 19 5" />,
+  curve: (
+    <>
+      <path d="M5 19c1.5-8 7-12.5 13.5-13" />
+      <path d="M13.5 4.5h5.5V10" />
+    </>
+  ),
+  ruler: (
+    <>
+      <rect x="3" y="8" width="18" height="8" rx="1.5" />
+      <path d="M7 8v3M11 8v4M15 8v3" />
+    </>
+  ),
+  callout: (
+    <>
+      <path d="M5 4.5h14A1.5 1.5 0 0 1 20.5 6v8a1.5 1.5 0 0 1-1.5 1.5h-7l-4.5 4v-4H5A1.5 1.5 0 0 1 3.5 14V6A1.5 1.5 0 0 1 5 4.5z" />
+      <path d="M8 9h8M8 12h5" />
+    </>
+  ),
+  magnify: (
+    <>
+      <circle cx="10.5" cy="10.5" r="6.5" />
+      <path d="m15.5 15.5 5 5" />
+      <path d="M10.5 8v5M8 10.5h5" />
+    </>
+  ),
+  pin: (
+    <>
+      <path d="M9 3.5h6l-1 6.5 3 3H7l3-3z" />
+      <path d="M12 13v7.5" />
+    </>
+  ),
+  scroll: (
+    <>
+      <rect x="6" y="3" width="12" height="18" rx="2" />
+      <path d="M12 7.5v8" />
+      <path d="m9 12.5 3 3 3-3" />
+    </>
+  ),
   pencil: (
     <>
       <path d="M4.5 19.5 5.5 15 16 4.5a2.1 2.1 0 0 1 3 3L8.5 18z" />

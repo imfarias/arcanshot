@@ -169,7 +169,8 @@ describe('beautifyFromSettings', () => {
       background: 'graphite',
       padding: 8,
       rounded: true,
-      shadow: true
+      shadow: true,
+      outputSize: 'auto'
     })
   })
 })

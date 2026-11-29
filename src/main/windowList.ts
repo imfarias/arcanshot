@@ -10,6 +10,8 @@ const GWL_EXSTYLE = -20
 
 interface Native {
   enumerate(): RawWindow[]
+  /** A janela em foco (0013), ou null (área de trabalho, minimizada, invisível). */
+  foreground(): RawWindow | null
 }
 
 let native: Native | null | undefined
@@ -41,6 +43,7 @@ function load(): Native | null {
       'int __stdcall GetClassNameW(intptr_t hwnd, _Out_ uint16_t *buf, int max)'
     )
     const GetWindowLongW = user32.func('int32 __stdcall GetWindowLongW(intptr_t hwnd, int idx)')
+    const GetForegroundWindow = user32.func('intptr_t __stdcall GetForegroundWindow()')
     const GetWindowRect = user32.func('bool __stdcall GetWindowRect(intptr_t hwnd, _Out_ RECT *r)')
     const DwmRect = dwm.func(
       'int32 __stdcall DwmGetWindowAttribute(intptr_t hwnd, uint32 attr, _Out_ RECT *pv, uint32 cb)'
@@ -55,26 +58,35 @@ function load(): Native | null {
       return n > 0 ? buf.toString('utf16le', 0, n * 2) : ''
     }
 
+    /** Uma janela visível descrita, ou null se não deve aparecer (oculta, minimizada, "fantasma"). */
+    const describe = (hwnd: number): RawWindow | null => {
+      if (!hwnd || !IsWindowVisible(hwnd) || IsIconic(hwnd)) return null
+      const cloaked = [0]
+      DwmInt(hwnd, DWMWA_CLOAKED, cloaked, 4) // UWP "fantasma" e janelas de outro desktop virtual
+      if (cloaked[0] !== 0) return null
+
+      // Borda visível (sem as bordas invisíveis de redimensionamento do Windows 10/11)
+      const r = { left: 0, top: 0, right: 0, bottom: 0 }
+      if (DwmRect(hwnd, DWMWA_EXTENDED_FRAME_BOUNDS, r, 16) !== 0) GetWindowRect(hwnd, r)
+      return {
+        handle: hwnd,
+        title: text((buf, max) => GetWindowTextW(hwnd, buf, max)),
+        className: text((buf, max) => GetClassNameW(hwnd, buf, max)),
+        exStyle: GetWindowLongW(hwnd, GWL_EXSTYLE) >>> 0,
+        rect: { x: r.left, y: r.top, width: r.right - r.left, height: r.bottom - r.top }
+      }
+    }
+
     native = {
+      foreground(): RawWindow | null {
+        return describe(Number(GetForegroundWindow()))
+      },
       enumerate(): RawWindow[] {
         const out: RawWindow[] = []
         const callback = koffi.register((hwnd: number): boolean => {
           try {
-            if (!IsWindowVisible(hwnd) || IsIconic(hwnd)) return true
-            const cloaked = [0]
-            DwmInt(hwnd, DWMWA_CLOAKED, cloaked, 4) // UWP "fantasma" e janelas de outro desktop virtual
-            if (cloaked[0] !== 0) return true
-
-            // Borda visível (sem as bordas invisíveis de redimensionamento do Windows 10/11)
-            const r = { left: 0, top: 0, right: 0, bottom: 0 }
-            if (DwmRect(hwnd, DWMWA_EXTENDED_FRAME_BOUNDS, r, 16) !== 0) GetWindowRect(hwnd, r)
-            out.push({
-              handle: hwnd,
-              title: text((buf, max) => GetWindowTextW(hwnd, buf, max)),
-              className: text((buf, max) => GetClassNameW(hwnd, buf, max)),
-              exStyle: GetWindowLongW(hwnd, GWL_EXSTYLE) >>> 0,
-              rect: { x: r.left, y: r.top, width: r.right - r.left, height: r.bottom - r.top }
-            })
+            const w = describe(hwnd)
+            if (w) out.push(w)
           } catch {
             // uma janela problemática não pode interromper a enumeração
           }
@@ -100,5 +112,14 @@ export function listWindows(): RawWindow[] {
     return load()?.enumerate() ?? []
   } catch {
     return []
+  }
+}
+
+/** A janela em foco, em pixels físicos, ou null. Nunca lança. */
+export function foregroundWindow(): RawWindow | null {
+  try {
+    return load()?.foreground() ?? null
+  } catch {
+    return null
   }
 }

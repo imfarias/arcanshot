@@ -1,6 +1,6 @@
 import type { AppSettings, FieldErrors } from './types'
 import { validatePattern } from './filenamePattern'
-import { DEFAULT_BACKGROUND_ID, validateBeautify } from './beautify'
+import { DEFAULT_BACKGROUND_ID, DEFAULT_OUTPUT_SIZE, sanitizePresets, validateBeautify } from './beautify'
 
 export function defaultSettings(picturesDir: string): AppSettings {
   return {
@@ -11,6 +11,8 @@ export function defaultSettings(picturesDir: string): AppSettings {
     hotkeyArea: 'PrintScreen',
     hotkeyFull: 'Ctrl+PrintScreen',
     hotkeyAll: 'Shift+PrintScreen',
+    // 0013: o gesto do Windows para "janela ativa"; enquanto o app roda, ele assume.
+    hotkeyWindow: 'Alt+PrintScreen',
     launchOnStartup: false,
     copyOnSave: true,
     showNotifications: true,
@@ -21,6 +23,8 @@ export function defaultSettings(picturesDir: string): AppSettings {
     beautifyPadding: 6,
     beautifyRounded: true,
     beautifyShadow: true,
+    beautifyOutputSize: DEFAULT_OUTPUT_SIZE,
+    beautifyPresets: [],
     updateCheckOnStartup: true,
     updateAutoInstall: false,
     // RN-07 (0009): desligado — o PDF continua como era até a pessoa optar.
@@ -39,6 +43,8 @@ export function mergeSettings(base: AppSettings, partial: unknown): AppSettings 
       ;(result as Record<string, unknown>)[key] = value
     }
   }
+  // Lista de objetos: `typeof` não basta (qualquer objeto passaria). Filtra o que não é preset.
+  result.beautifyPresets = sanitizePresets(result.beautifyPresets)
   return result
 }
 
@@ -63,10 +69,11 @@ export function validateSettings(partial: Partial<AppSettings>): FieldErrors {
     errors.jpgQuality = 'Qualidade deve ser um inteiro entre 1 e 100'
   }
 
-  const hotkeys: { key: 'hotkeyArea' | 'hotkeyFull' | 'hotkeyAll'; label: string }[] = [
+  const hotkeys: { key: 'hotkeyArea' | 'hotkeyFull' | 'hotkeyAll' | 'hotkeyWindow'; label: string }[] = [
     { key: 'hotkeyArea', label: 'capturar área' },
     { key: 'hotkeyFull', label: 'tela atual' },
-    { key: 'hotkeyAll', label: 'todos os monitores' }
+    { key: 'hotkeyAll', label: 'todos os monitores' },
+    { key: 'hotkeyWindow', label: 'janela ativa' }
   ]
   for (const { key, label } of hotkeys) {
     const value = partial[key]

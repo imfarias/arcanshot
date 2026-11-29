@@ -6,6 +6,7 @@ import { DisplayCacheStore } from './displayCacheStore'
 import { CaptureSession } from './captureSession'
 import { registerIpcHandlers } from './ipc'
 import { setDisplayCacheStore, startCapture } from './overlay'
+import { registerPinIpc } from './pin'
 import { openGalleryWindow } from './gallery'
 import { autoUpdater } from 'electron-updater'
 import { UpdateManager, type UpdateNotice } from './updateManager'
@@ -37,13 +38,17 @@ function iconPath(): string {
     : join(app.getAppPath(), 'resources', 'icon.png')
 }
 
-function triggerCapture(mode: CaptureMode): void {
+/** `window` (0013): captura de área já com a janela em foco selecionada. */
+type CaptureTrigger = CaptureMode | 'window'
+
+function triggerCapture(trigger: CaptureTrigger): void {
   // Não acionar captura enquanto a janela de configurações estiver em foco —
   // permite que o HotkeyInput capture teclas como PrintScreen sem abrir o overlay.
   const focused = BrowserWindow.getFocusedWindow()
   if (focused && settingsWindow && focused === settingsWindow) return
 
-  void startCapture(mode, store.load()).catch((err: unknown) => {
+  const mode: CaptureMode = trigger === 'window' ? 'area' : trigger
+  void startCapture(mode, store.load(), { activeWindow: trigger === 'window' }).catch((err: unknown) => {
     if (Notification.isSupported()) {
       new Notification({
         title: 'ArcanShot',
@@ -98,10 +103,11 @@ function showUpdateNotice({ title, body, onClick }: UpdateNotice): void {
 
 function registerHotkeys(settings: AppSettings): void {
   globalShortcut.unregisterAll()
-  const bindings: { accelerator: string; mode: CaptureMode; label: string }[] = [
+  const bindings: { accelerator: string; mode: CaptureTrigger; label: string }[] = [
     { accelerator: settings.hotkeyArea, mode: 'area', label: 'capturar área' },
     { accelerator: settings.hotkeyFull, mode: 'full', label: 'capturar tela atual' },
-    { accelerator: settings.hotkeyAll, mode: 'all', label: 'capturar todos os monitores' }
+    { accelerator: settings.hotkeyAll, mode: 'all', label: 'capturar todos os monitores' },
+    { accelerator: settings.hotkeyWindow, mode: 'window', label: 'capturar janela ativa' }
   ]
   const failures: string[] = []
   for (const { accelerator, mode, label } of bindings) {
@@ -139,6 +145,7 @@ function createTray(): void {
     { label: 'Capturar área', click: () => triggerCapture('area') },
     { label: 'Capturar tela atual', click: () => triggerCapture('full') },
     { label: 'Capturar todos os monitores', click: () => triggerCapture('all') },
+    { label: 'Capturar janela ativa', click: () => triggerCapture('window') },
     { type: 'separator' },
     { label: 'Configurações…', click: () => openSettingsWindow() },
     {
@@ -166,6 +173,7 @@ app.whenReady().then(() => {
     (items) => openGalleryWindow(items, store.load())
   )
   registerIpcHandlers({ store, applySettings, openSettingsWindow, session })
+  registerPinIpc()
   // Atualizações só no app instalado (em dev não há app-update.yml nem instalador)
   if (app.isPackaged) {
     updates = new UpdateManager({

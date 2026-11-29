@@ -56,7 +56,9 @@ export function applyBeautify(
     ctx.fillRect(0, 0, out.width, out.height)
   }
 
-  const { padding, radius, shadow } = layout
+  const { radius, shadow } = layout
+  // 0016: num tamanho fixo a captura é escalada e centralizada; no automático, image = (padding, tamanho original)
+  const img = layout.image
 
   // 2. Sombra: preenche o caminho da imagem para projetá-la. O preenchimento em si
   //    é coberto pela imagem no passo 3.
@@ -66,16 +68,17 @@ export function applyBeautify(
     ctx.shadowBlur = shadow.blur
     ctx.shadowOffsetY = shadow.offsetY
     ctx.fillStyle = '#000000'
-    roundRectPath(ctx, padding, padding, source.width, source.height, radius)
+    roundRectPath(ctx, img.x, img.y, img.width, img.height, radius)
     ctx.fill()
     ctx.restore()
   }
 
   // 3. Imagem recortada pelos cantos arredondados
   ctx.save()
-  roundRectPath(ctx, padding, padding, source.width, source.height, radius)
+  roundRectPath(ctx, img.x, img.y, img.width, img.height, radius)
   ctx.clip()
-  ctx.drawImage(source, padding, padding)
+  ctx.imageSmoothingQuality = 'high'
+  ctx.drawImage(source, img.x, img.y, img.width, img.height)
   ctx.restore()
 
   return out

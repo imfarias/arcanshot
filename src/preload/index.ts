@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron'
-import type { AppSettings, ArcanshotApi, CaptureMode } from '@shared/types'
+import type { AppSettings, ArcanshotApi, CaptureMode, Rect } from '@shared/types'
 
 const api: ArcanshotApi = {
   getSettings: () => ipcRenderer.invoke('settings:get'),
@@ -11,12 +11,20 @@ const api: ArcanshotApi = {
   cancelOverlay: () => ipcRenderer.invoke('overlay:cancel'),
   copyImage: (dataUrl: string, background?: string) =>
     ipcRenderer.invoke('editor:copy', dataUrl, background),
-  copyColor: (hex: string) => ipcRenderer.invoke('editor:copy-color', hex),
+  copyColor: (value: string) => ipcRenderer.invoke('editor:copy-color', value),
   saveImage: (dataUrl: string, background?: string) =>
     ipcRenderer.invoke('editor:save', dataUrl, background),
   saveImageAs: (dataUrl: string, background?: string) =>
     ipcRenderer.invoke('editor:save-as', dataUrl, background),
   ocrImage: (dataUrl: string) => ipcRenderer.invoke('editor:ocr', dataUrl),
+  pinImage: (dataUrl: string, bounds?: Rect) => ipcRenderer.invoke('editor:pin', dataUrl, bounds),
+  pinInit: () => ipcRenderer.invoke('pin:init'),
+  pinClose: () => ipcRenderer.invoke('pin:close'),
+  pinCopy: () => ipcRenderer.invoke('pin:copy'),
+  pinZoom: (factor: number) => ipcRenderer.invoke('pin:zoom', factor),
+  pinSetOpacity: (opacity: number) => ipcRenderer.invoke('pin:opacity', opacity),
+  pinMoveBy: (dx: number, dy: number) => ipcRenderer.send('pin:move-by', dx, dy),
+  scrollCapture: (rect: Rect) => ipcRenderer.invoke('editor:scroll-capture', rect),
   getVersion: () => ipcRenderer.invoke('app:version'),
   galleryInit: () => ipcRenderer.invoke('gallery:init'),
   gallerySaveAll: () => ipcRenderer.invoke('gallery:save-all'),

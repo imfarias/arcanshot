@@ -116,6 +116,14 @@ function fakePreload(data: OverlayInitData | null) {
     saveImage: vi.fn().mockResolvedValue({ ok: true }),
     saveImageAs: vi.fn().mockResolvedValue({ ok: true }),
     ocrImage: vi.fn().mockResolvedValue({ ok: true, chars: 42, language: "pt-BR" }),
+    pinImage: vi.fn().mockResolvedValue({ ok: true }),
+    pinInit: vi.fn().mockResolvedValue(null),
+    pinClose: vi.fn(),
+    pinCopy: vi.fn().mockResolvedValue({ ok: true }),
+    pinZoom: vi.fn(),
+    pinSetOpacity: vi.fn(),
+    pinMoveBy: vi.fn(),
+    scrollCapture: vi.fn().mockResolvedValue({ ok: true, frames: 3 }),
     getSettings: vi.fn(),
     saveSettings: vi.fn().mockResolvedValue({ ok: true, settings: null }),
     pickDirectory: vi.fn(),
@@ -964,6 +972,333 @@ describe('Overlay — OCR do print (0012)', () => {
       await screen.findByTestId('editor-ocr-status')
       return r
     })
+    expect(await axe(container)).toHaveNoViolations()
+  })
+})
+
+// ---------------------------------------------------------------------------
+// v0.8 — janela ativa (0013), cores (0014), fixar (0015), presets (0016),
+// ferramentas (0017) e rolagem (0018)
+// ---------------------------------------------------------------------------
+
+describe('Overlay — janela ativa pré-selecionada (0013)', () => {
+  it('CT-FC-80: com preselect, abre direto na edição com a janela selecionada', async () => {
+    const { data } = dualAreaInit()
+    const { api } = await renderOverlay({ ...data, preselect: { x: 1000, y: 100, width: 800, height: 600 } })
+
+    expect(await screen.findByRole('toolbar')).toBeInTheDocument()
+    expect(screen.getByTestId('editor-size-badge').textContent).toBe('800 × 600')
+    expect(api.beginEdit).toHaveBeenCalledTimes(1)
+  })
+
+  it('CT-FC-81: janela que passa da borda é recortada à imagem', async () => {
+    const { data } = dualAreaInit()
+    await renderOverlay({ ...data, preselect: { x: 3600, y: 900, width: 600, height: 400 } })
+    expect((await screen.findByTestId('editor-size-badge')).textContent).toBe('240 × 180')
+  })
+
+  it('CT-FC-82: sem preselect, a seleção de área abre como sempre', async () => {
+    const { data } = dualAreaInit()
+    const { api } = await renderOverlay(data)
+    expect(screen.queryByRole('toolbar')).not.toBeInTheDocument()
+    expect(api.beginEdit).not.toHaveBeenCalled()
+  })
+})
+
+describe('Overlay — painel de cores (0014)', () => {
+  // a lupa só relê a cor quando o cursor muda de lugar: cada leitura num ponto diferente
+  let nextX = 220
+  async function pick(rgba: number[]): Promise<void> {
+    pixelColor = rgba
+    nextX += 7
+    move(nextX, 130)
+    await screen.findByTestId('editor-magnifier')
+    fireEvent.pointerDown(screen.getByTestId('editor-overlay'), { clientX: nextX, clientY: 130 })
+  }
+
+  it('CT-FC-83: a cor lida aparece no painel com HEX, RGB e HSL para copiar', async () => {
+    const { data } = dualAreaInit()
+    const { api } = await renderOverlay(data)
+    await enterEditMode()
+    pickTool('eyedropper')
+    expect(screen.queryByTestId('editor-color-panel')).not.toBeInTheDocument()
+
+    await pick([0x25, 0x63, 0xeb, 255])
+    expect(await screen.findByTestId('editor-color-panel')).toBeInTheDocument()
+    fireEvent.click(screen.getByTestId('editor-color-copy-0-rgb'))
+    expect(api.copyColor).toHaveBeenLastCalledWith('rgb(37, 99, 235)')
+    fireEvent.click(screen.getByTestId('editor-color-copy-0-hsl'))
+    expect(api.copyColor).toHaveBeenLastCalledWith('hsl(221, 83%, 53%)')
+    expect(screen.getByTestId('editor-color-copy-0-hsl')).toHaveTextContent('Copiado')
+  })
+
+  it('CT-FC-84: com duas cores mostra o contraste WCAG; Limpar esvazia', async () => {
+    const { data } = dualAreaInit()
+    await renderOverlay(data)
+    await enterEditMode()
+    pickTool('eyedropper')
+    await pick([0x76, 0x76, 0x76, 255])
+    await pick([0xff, 0xff, 0xff, 255])
+
+    const contrast = await screen.findByTestId('editor-color-contrast')
+    expect(contrast).toHaveTextContent('Contraste 4,54:1')
+    expect(contrast).toHaveTextContent('✓ AA texto normal')
+    expect(contrast).toHaveTextContent('✕ AAA texto normal')
+
+    fireEvent.click(screen.getByTestId('editor-color-clear'))
+    expect(screen.queryByTestId('editor-color-panel')).not.toBeInTheDocument()
+  })
+
+  it('CT-FC-85: o painel só aparece com o conta-gotas ativo', async () => {
+    const { data } = dualAreaInit()
+    await renderOverlay(data)
+    await enterEditMode()
+    pickTool('eyedropper')
+    await pick([0, 0, 0, 255])
+    await screen.findByTestId('editor-color-panel')
+    pickTool('rect')
+    expect(screen.queryByTestId('editor-color-panel')).not.toBeInTheDocument()
+  })
+})
+
+describe('Overlay — fixar na tela (0015)', () => {
+  it('CT-FC-86: fixar manda a imagem e onde a seleção estava, em DIP', async () => {
+    const { data } = dualAreaInit()
+    const { api } = await renderOverlay(data)
+    await enterEditMode() // CSS 100,50 → 500,250 = imagem 375,187.5 → 1875,937.5
+
+    fireEvent.click(screen.getByTestId('editor-pin'))
+    await waitFor(() => expect(api.pinImage).toHaveBeenCalledTimes(1))
+    const [dataUrl, bounds] = api.pinImage.mock.calls[0]
+    expect(dataUrl).toMatch(/^data:image\/png/)
+    expect(bounds).toEqual({ x: 375, y: 187.5, width: 1500, height: 750 })
+  })
+
+  it('CT-FC-87: falha ao fixar avisa e o editor continua', async () => {
+    const { data } = dualAreaInit()
+    const { api } = await renderOverlay(data)
+    api.pinImage.mockResolvedValue({ ok: false, error: 'sem janela' })
+    await enterEditMode()
+    fireEvent.click(screen.getByTestId('editor-pin'))
+    expect(await screen.findByTestId('editor-notice')).toHaveTextContent('Não foi possível fixar: sem janela')
+    expect(screen.getByRole('toolbar')).toBeInTheDocument()
+  })
+})
+
+describe('Overlay — captura com rolagem (0018)', () => {
+  it('CT-FC-88: o botão manda a região selecionada em DIP para o main', async () => {
+    const { data } = dualAreaInit()
+    const { api } = await renderOverlay(data)
+    await enterEditMode()
+    fireEvent.click(screen.getByTestId('editor-scroll'))
+    await waitFor(() => expect(api.scrollCapture).toHaveBeenCalledTimes(1))
+    expect(api.scrollCapture.mock.calls[0][0]).toEqual({ x: 375, y: 187.5, width: 1500, height: 750 })
+  })
+
+  it('CT-FC-89: enquanto rola o botão fica desabilitado; erro vira aviso', async () => {
+    const { data } = dualAreaInit()
+    const { api } = await renderOverlay(data)
+    let finish: (v: unknown) => void = () => {}
+    api.scrollCapture.mockReturnValue(new Promise((r) => (finish = r)))
+    await enterEditMode()
+
+    fireEvent.click(screen.getByTestId('editor-scroll'))
+    await waitFor(() => expect(screen.getByTestId('editor-scroll')).toBeDisabled())
+    finish({ ok: false, error: 'Rolagem automática indisponível neste computador' })
+    expect(await screen.findByTestId('editor-notice')).toHaveTextContent(
+      'Rolagem: Rolagem automática indisponível neste computador'
+    )
+    expect(screen.getByTestId('editor-scroll')).toBeEnabled()
+  })
+
+  it('CT-FC-90: na re-edição não há rolagem (a tela real não está atrás), mas há fixar', async () => {
+    imageSizes.set('data:image/png;base64,RED', { width: 800, height: 600 })
+    await renderOverlay({
+      mode: 'redit',
+      displays: [displayCaptureFactory({ dataUrl: 'data:image/png;base64,RED' })],
+      settings: settingsFactory()
+    })
+    await screen.findByRole('toolbar')
+    expect(screen.queryByTestId('editor-scroll')).not.toBeInTheDocument()
+    expect(screen.getByTestId('editor-pin')).toBeInTheDocument()
+  })
+
+  it('CT-FC-91: o resultado da rolagem abre ajustado à janela, sem botão de rolar e com embelezar', async () => {
+    imageSizes.set('data:image/png;base64,LONGA', { width: 1000, height: 6000 })
+    await renderOverlay({
+      mode: 'scroll',
+      displays: [displayCaptureFactory({ dataUrl: 'data:image/png;base64,LONGA' })],
+      settings: settingsFactory()
+    })
+    await screen.findByRole('toolbar')
+    expect(screen.getByTestId('editor-size-badge').textContent).toBe('1000 × 6000')
+    expect(screen.queryByTestId('editor-scroll')).not.toBeInTheDocument()
+    expect(screen.getByTestId('editor-beautify-toggle')).toBeInTheDocument()
+  })
+})
+
+describe('Overlay — ferramentas novas (0017)', () => {
+  function dragTool(from: { x: number; y: number }, to: { x: number; y: number }): void {
+    const root = screen.getByTestId('editor-overlay')
+    fireEvent.pointerDown(root, { clientX: from.x, clientY: from.y })
+    fireEvent.pointerMove(root, { clientX: to.x, clientY: to.y })
+    fireEvent.pointerUp(root, { clientX: to.x, clientY: to.y })
+  }
+
+  it('CT-FC-92: régua cria uma anotação que escreve a medida', async () => {
+    const { data } = dualAreaInit()
+    await renderOverlay(data)
+    await enterEditMode()
+    pickTool('ruler')
+    ctxCalls = []
+    dragTool({ x: 150, y: 100 }, { x: 250, y: 100 }) // 100 CSS = 375 px de imagem
+    expect(screen.getByTestId('editor-undo')).toBeEnabled()
+    await waitFor(() =>
+      expect(ctxCalls.some((c) => c.method === 'fillText' && c.args[0] === '375 px')).toBe(true)
+    )
+  })
+
+  it('CT-FC-93: seta curva cria uma anotação com curva', async () => {
+    const { data } = dualAreaInit()
+    await renderOverlay(data)
+    await enterEditMode()
+    pickTool('curve')
+    ctxCalls = []
+    dragTool({ x: 150, y: 100 }, { x: 300, y: 200 })
+    expect(screen.getByTestId('editor-undo')).toBeEnabled()
+    await waitFor(() => expect(ctxCalls.some((c) => c.method === 'quadraticCurveTo')).toBe(true))
+  })
+
+  it('CT-FC-94: lupa amplia a região arrastada; arrasto minúsculo é descartado', async () => {
+    const { data } = dualAreaInit()
+    await renderOverlay(data)
+    await enterEditMode()
+    pickTool('magnify')
+
+    dragTool({ x: 200, y: 100 }, { x: 201, y: 101 })
+    expect(screen.getByTestId('editor-undo')).toBeDisabled()
+
+    ctxCalls = []
+    dragTool({ x: 200, y: 100 }, { x: 240, y: 120 })
+    expect(screen.getByTestId('editor-undo')).toBeEnabled()
+    await waitFor(() => {
+      const zoomed = ctxCalls.find((c) => c.method === 'drawImage' && c.args.length === 9)
+      expect(zoomed).toBeDefined()
+      // região de 150×75 px ampliada 2×
+      expect(zoomed!.args.slice(7)).toEqual([300, 150])
+    })
+  })
+
+  it('CT-FC-95: balão: arrastar e escrever cria o balão com o texto', async () => {
+    const { data } = dualAreaInit()
+    await renderOverlay(data)
+    await enterEditMode()
+    pickTool('callout')
+    dragTool({ x: 200, y: 200 }, { x: 260, y: 120 })
+
+    const input = await screen.findByTestId('editor-text-input')
+    fireEvent.change(input, { target: { value: 'Clique aqui' } })
+    ctxCalls = []
+    fireEvent.keyDown(input, { key: 'Enter' })
+
+    expect(screen.queryByTestId('editor-text-input')).not.toBeInTheDocument()
+    expect(screen.getByTestId('editor-undo')).toBeEnabled()
+    await waitFor(() =>
+      expect(ctxCalls.some((c) => c.method === 'fillText' && c.args[0] === 'Clique aqui')).toBe(true)
+    )
+  })
+
+  it('CT-FC-96: balão com clique sem arrasto também abre o campo; Esc cancela sem anotar', async () => {
+    const { data } = dualAreaInit()
+    await renderOverlay(data)
+    await enterEditMode()
+    pickTool('callout')
+    dragTool({ x: 200, y: 200 }, { x: 200, y: 200 })
+    const input = await screen.findByTestId('editor-text-input')
+    fireEvent.keyDown(input, { key: 'Escape' })
+    expect(screen.queryByTestId('editor-text-input')).not.toBeInTheDocument()
+    expect(screen.getByTestId('editor-undo')).toBeDisabled()
+  })
+})
+
+describe('Overlay — presets e tamanho final do embelezar (0016)', () => {
+  it('CT-FC-97: salvar, aplicar e remover preset persistem nas settings', async () => {
+    const { data } = dualAreaInit()
+    const { api } = await renderOverlay(data)
+    await enterEditMode()
+    fireEvent.click(screen.getByTestId('editor-beautify-toggle'))
+    await screen.findByTestId('editor-beautify-panel')
+
+    fireEvent.change(screen.getByTestId('editor-beautify-preset-name'), { target: { value: 'LinkedIn' } })
+    fireEvent.click(screen.getByTestId('editor-beautify-preset-save'))
+    await waitFor(() =>
+      expect(api.saveSettings).toHaveBeenCalledWith({
+        beautifyPresets: [expect.objectContaining({ name: 'LinkedIn' })]
+      })
+    )
+    expect(screen.getByTestId('editor-beautify-preset-LinkedIn')).toHaveAttribute('aria-pressed', 'true')
+
+    fireEvent.click(screen.getByTestId('editor-beautify-preset-remove-LinkedIn'))
+    await waitFor(() => expect(api.saveSettings).toHaveBeenLastCalledWith({ beautifyPresets: [] }))
+    expect(screen.queryByTestId('editor-beautify-preset-LinkedIn')).not.toBeInTheDocument()
+  })
+
+  it('CT-FC-98: presets salvos chegam no init; aplicar um troca o acabamento', async () => {
+    const { data } = dualAreaInit()
+    const preset = {
+      name: 'Story',
+      background: 'ocean',
+      padding: 4,
+      rounded: false,
+      shadow: false,
+      outputSize: 'story'
+    }
+    await renderOverlay({ ...data, settings: settingsFactory({ beautifyPresets: [preset] }) })
+    await enterEditMode()
+    fireEvent.click(screen.getByTestId('editor-beautify-toggle'))
+    fireEvent.click(await screen.findByTestId('editor-beautify-preset-Story'))
+
+    expect(screen.getByTestId('editor-beautify-bg-ocean')).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByTestId('editor-beautify-size-story')).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByTestId('editor-beautify-enabled')).toBeChecked()
+  })
+
+  it('CT-FC-99: escolher um tamanho final é persistido', async () => {
+    const { data } = dualAreaInit()
+    const { api } = await renderOverlay(data)
+    await enterEditMode()
+    fireEvent.click(screen.getByTestId('editor-beautify-toggle'))
+    fireEvent.click(await screen.findByTestId('editor-beautify-size-og'))
+    await waitFor(
+      () => expect(api.saveSettings).toHaveBeenCalledWith(expect.objectContaining({ beautifyOutputSize: 'og' })),
+      { timeout: 2000 }
+    )
+  })
+
+  it('CT-FC-100: digitar o nome do preset não fecha o editor (Esc e atalhos ficam no campo)', async () => {
+    const { data } = dualAreaInit()
+    const { api } = await renderOverlay(data)
+    await enterEditMode()
+    fireEvent.click(screen.getByTestId('editor-beautify-toggle'))
+    const field = await screen.findByTestId('editor-beautify-preset-name')
+    fireEvent.keyDown(field, { key: 'Escape' })
+    fireEvent.keyDown(field, { key: 'c', ctrlKey: true })
+    expect(api.cancelOverlay).not.toHaveBeenCalled()
+    expect(api.copyImage).not.toHaveBeenCalled()
+  })
+
+  it('CT-FC-101: sem violações de acessibilidade com os painéis novos abertos (axe)', async () => {
+    const { data } = dualAreaInit()
+    const { container } = await renderOverlay(data)
+    await enterEditMode()
+    fireEvent.click(screen.getByTestId('editor-beautify-toggle'))
+    await screen.findByTestId('editor-beautify-panel')
+    pickTool('eyedropper')
+    pixelColor = [0x25, 0x63, 0xeb, 255]
+    move(220, 130)
+    await screen.findByTestId('editor-magnifier')
+    fireEvent.pointerDown(screen.getByTestId('editor-overlay'), { clientX: 220, clientY: 130 })
+    await screen.findByTestId('editor-color-panel')
     expect(await axe(container)).toHaveNoViolations()
   })
 })

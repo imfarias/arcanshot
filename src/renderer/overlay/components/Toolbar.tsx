@@ -13,14 +13,18 @@ const TOOLS: { id: ToolId; label: string; icon: IconName }[] = [
   { id: 'rect', label: 'Retângulo', icon: 'rect' },
   { id: 'ellipse', label: 'Elipse', icon: 'ellipse' },
   { id: 'arrow', label: 'Seta', icon: 'arrow' },
+  { id: 'curve', label: 'Seta curva', icon: 'curve' },
   { id: 'line', label: 'Linha', icon: 'line' },
+  { id: 'ruler', label: 'Régua (medir em pixels)', icon: 'ruler' },
   { id: 'pencil', label: 'Traço livre', icon: 'pencil' },
   { id: 'highlight', label: 'Marcador', icon: 'highlight' },
   { id: 'blur', label: 'Desfoque', icon: 'blur' },
   { id: 'redact', label: 'Tarja sólida', icon: 'redact' },
   { id: 'text', label: 'Texto', icon: 'text' },
+  { id: 'callout', label: 'Balão com texto', icon: 'callout' },
   { id: 'step', label: 'Numeração passo-a-passo', icon: 'step' },
-  { id: 'eyedropper', label: 'Conta-gotas', icon: 'eyedropper' }
+  { id: 'magnify', label: 'Lupa de destaque', icon: 'magnify' },
+  { id: 'eyedropper', label: 'Conta-gotas e cores', icon: 'eyedropper' }
 ]
 
 const STROKES: { key: StrokeKey; label: string; size: number }[] = [
@@ -44,6 +48,11 @@ export interface ToolbarProps {
   /** Copia o texto da imagem (OCR, 0012). Sem o callback, o botão não aparece. */
   onOcr?: () => void
   ocrBusy?: boolean
+  /** Fixa o print na tela (0015). Sem o callback, o botão não aparece. */
+  onPin?: () => void
+  /** Captura com rolagem (0018). Sem o callback (re-edição, resultado de rolagem), não aparece. */
+  onScrollCapture?: () => void
+  scrollBusy?: boolean
   onSave: () => void
   onSaveAs: () => void
   onCancel: () => void
@@ -197,6 +206,31 @@ export function Toolbar(props: ToolbarProps): ReactNode {
             onClick={props.onOcr}
           >
             <Icon name="ocr" />
+          </button>
+        )}
+        {props.onPin && (
+          <button
+            type="button"
+            className="action-btn"
+            aria-label="Fixar na tela"
+            title="Fixar na tela (sempre visível por cima)"
+            data-testid="editor-pin"
+            onClick={props.onPin}
+          >
+            <Icon name="pin" />
+          </button>
+        )}
+        {props.onScrollCapture && (
+          <button
+            type="button"
+            className="action-btn"
+            aria-label="Rolar e capturar a página inteira"
+            title="Rolar e capturar (rola sozinho e emenda até o fim)"
+            data-testid="editor-scroll"
+            disabled={props.scrollBusy}
+            onClick={props.onScrollCapture}
+          >
+            <Icon name="scroll" />
           </button>
         )}
         <button

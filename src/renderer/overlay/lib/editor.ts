@@ -2,6 +2,8 @@ import type { BeautifyOptions } from '@shared/beautify'
 import { pickExportFormat } from '@shared/beautify'
 import { applyBeautify } from './beautify'
 import type { Annotation, Point, Rect } from '@shared/types'
+import { calloutShape, curveControl, rulerLabel } from '@shared/annotationGeometry'
+import { parseHex, relativeLuminance } from '@shared/color'
 
 export interface EditorState {
   annotations: Annotation[]
@@ -129,6 +131,67 @@ export function pixelateRegion(
   ctx.restore()
 }
 
+/** Texto legível sobre uma cor de fundo: branco nas escuras, quase preto nas claras. */
+export function inkOn(color: string): string {
+  const rgb = parseHex(color)
+  if (!rgb) return '#ffffff'
+  return relativeLuminance(rgb) > 0.45 ? '#0f172a' : '#ffffff'
+}
+
+function roundedRect(ctx: CanvasRenderingContext2D, r: Rect, radius: number): void {
+  const rad = Math.min(radius, r.width / 2, r.height / 2)
+  ctx.beginPath()
+  ctx.moveTo(r.x + rad, r.y)
+  ctx.arcTo(r.x + r.width, r.y, r.x + r.width, r.y + r.height, rad)
+  ctx.arcTo(r.x + r.width, r.y + r.height, r.x, r.y + r.height, rad)
+  ctx.arcTo(r.x, r.y + r.height, r.x, r.y, rad)
+  ctx.arcTo(r.x, r.y, r.x + r.width, r.y, rad)
+  ctx.closePath()
+}
+
+/** Seta curva (0017): quadrática com a ponta alinhada à tangente final. */
+function drawCurve(ctx: CanvasRenderingContext2D, start: Point, end: Point, width: number): void {
+  const c = curveControl(start, end)
+  ctx.beginPath()
+  ctx.moveTo(start.x, start.y)
+  ctx.quadraticCurveTo(c.x, c.y, end.x, end.y)
+  ctx.stroke()
+  drawArrowHead(ctx, c, end, Math.max(12, width * 4))
+}
+
+/** Régua (0017): traço com marcas nas pontas e a medida num rótulo escuro no meio. */
+function drawRuler(ctx: CanvasRenderingContext2D, start: Point, end: Point, width: number): void {
+  const dx = end.x - start.x
+  const dy = end.y - start.y
+  const len = Math.hypot(dx, dy) || 1
+  const nx = -dy / len
+  const ny = dx / len
+  const tick = Math.max(8, width * 3)
+  ctx.beginPath()
+  ctx.moveTo(start.x, start.y)
+  ctx.lineTo(end.x, end.y)
+  for (const p of [start, end]) {
+    ctx.moveTo(p.x + nx * tick, p.y + ny * tick)
+    ctx.lineTo(p.x - nx * tick, p.y - ny * tick)
+  }
+  ctx.stroke()
+
+  const label = rulerLabel(start, end)
+  const size = Math.max(12, Math.round(width * 3.5))
+  ctx.font = `600 ${size}px "Cascadia Mono", Consolas, monospace`
+  const tw = ctx.measureText(label).width
+  const pad = size * 0.45
+  const mid = { x: (start.x + end.x) / 2, y: (start.y + end.y) / 2 }
+  const box = { x: mid.x - tw / 2 - pad, y: mid.y - size / 2 - pad - tick * 1.6, width: tw + pad * 2, height: size + pad * 2 }
+  ctx.fillStyle = 'rgba(17, 17, 17, 0.9)'
+  roundedRect(ctx, box, size * 0.4)
+  ctx.fill()
+  ctx.fillStyle = '#ffffff'
+  ctx.textBaseline = 'middle'
+  ctx.textAlign = 'center'
+  ctx.fillText(label, mid.x, box.y + box.height / 2 + 1)
+}
+
 /**
  * Desenha as anotações sobre um contexto já contendo a imagem base.
  * `baseImage` é necessária para o desfoque (fonte dos pixels originais).
@@ -179,6 +242,12 @@ export function renderAnnotations(
           ctx.stroke()
           drawArrowHead(ctx, a.start, a.end, Math.max(12, a.strokeWidth * 4))
           break
+        case 'curve':
+          drawCurve(ctx, a.start, a.end, a.strokeWidth)
+          break
+        case 'ruler':
+          drawRuler(ctx, a.start, a.end, a.strokeWidth)
+          break
         case 'highlight':
           ctx.globalAlpha = 0.35
           ctx.lineWidth = Math.max(a.strokeWidth * 6, 14)
@@ -196,6 +265,69 @@ export function renderAnnotations(
       lines.forEach((line, i) => {
         ctx.fillText(line, a.x, a.y + i * a.fontSize * 1.25)
       })
+    } else if (a.kind === 'callout') {
+      // 0017: caixa arredondada da cor escolhida, texto que contrasta e a ponta no ponto apontado
+      ctx.font = `600 ${a.fontSize}px "Segoe UI", sans-serif`
+      const lines = a.text.split('\n')
+      const lineH = a.fontSize * 1.25
+      const textW = Math.max(...lines.map((l) => ctx.measureText(l).width))
+      const pad = a.fontSize * 0.55
+      const shape = calloutShape(a.tail, a.at, { width: textW, height: lines.length * lineH }, pad)
+      ctx.fillStyle = a.color
+      if (shape.tail) {
+        ctx.beginPath()
+        ctx.moveTo(shape.tail[0].x, shape.tail[0].y)
+        ctx.lineTo(shape.tail[1].x, shape.tail[1].y)
+        ctx.lineTo(shape.tail[2].x, shape.tail[2].y)
+        ctx.closePath()
+        ctx.fill()
+      }
+      roundedRect(ctx, shape.box, a.fontSize * 0.4)
+      ctx.fill()
+      ctx.fillStyle = inkOn(a.color)
+      ctx.textBaseline = 'top'
+      lines.forEach((line, i) => ctx.fillText(line, shape.box.x + pad, shape.box.y + pad + i * lineH))
+    } else if (a.kind === 'magnify') {
+      // 0017: a região de origem marcada, uma linha até o círculo e a região ampliada dentro dele
+      const { source: src, center, zoom } = a
+      const radius = (Math.max(src.width, src.height) * zoom) / 2
+      const ring = Math.max(2, radius / 30)
+      ctx.strokeStyle = a.color
+      ctx.lineWidth = ring
+      ctx.strokeRect(src.x, src.y, src.width, src.height)
+      const sc = { x: src.x + src.width / 2, y: src.y + src.height / 2 }
+      const ang = Math.atan2(center.y - sc.y, center.x - sc.x)
+      ctx.beginPath()
+      ctx.moveTo(sc.x, sc.y)
+      ctx.lineTo(center.x - Math.cos(ang) * radius, center.y - Math.sin(ang) * radius)
+      ctx.stroke()
+      ctx.save()
+      ctx.beginPath()
+      ctx.arc(center.x, center.y, radius, 0, Math.PI * 2)
+      ctx.clip()
+      ctx.fillStyle = '#ffffff'
+      ctx.fillRect(center.x - radius, center.y - radius, radius * 2, radius * 2)
+      ctx.imageSmoothingEnabled = false // ampliação nítida, pixel por pixel
+      ctx.drawImage(
+        baseImage,
+        src.x,
+        src.y,
+        src.width,
+        src.height,
+        center.x - (src.width * zoom) / 2,
+        center.y - (src.height * zoom) / 2,
+        src.width * zoom,
+        src.height * zoom
+      )
+      ctx.restore()
+      ctx.beginPath()
+      ctx.arc(center.x, center.y, radius, 0, Math.PI * 2)
+      ctx.strokeStyle = '#ffffff'
+      ctx.lineWidth = ring * 2.2
+      ctx.stroke()
+      ctx.strokeStyle = a.color
+      ctx.lineWidth = ring
+      ctx.stroke()
     } else if (a.kind === 'step') {
       const radius = STEP_RADIUS_FACTOR + 8
       ctx.fillStyle = a.color

@@ -13,3 +13,9 @@
 | 0010 | Fundo da Página do PDF por Imagem | Aprovado | 2026-10-09 |
 | 0011 | Captura de Janela por Ctrl+clique | Aprovado com ressalvas | 2026-10-13 |
 | 0012 | OCR do Print: Copiar o Texto da Imagem | Aprovado | 2026-10-13 |
+| 0013 | Capturar a Janela Ativa por Atalho | Aprovado | 2026-11-29 |
+| 0014 | Cores de Designer: HEX/RGB/HSL e Contraste WCAG | Aprovado | 2026-11-29 |
+| 0015 | Fixar o Print na Tela | Aprovado | 2026-11-29 |
+| 0016 | Presets do Embelezar e Tamanho Final | Aprovado | 2026-11-29 |
+| 0017 | Novas Ferramentas: Régua, Balão, Lupa e Seta Curva | Aprovado | 2026-11-29 |
+| 0018 | Captura com Rolagem Automática | Aprovado com ressalvas | 2026-11-29 |

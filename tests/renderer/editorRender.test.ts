@@ -240,7 +240,8 @@ describe('applyBeautify (CT-RN-09 a CT-RN-11)', () => {
     background: 'graphite',
     padding: 10,
     rounded: true,
-    shadow: true
+    shadow: true,
+    outputSize: 'auto'
   }
 
   it('CT-RN-09: pinta o fundo antes de desenhar a imagem (RN-15)', () => {
@@ -275,7 +276,8 @@ describe('applyBeautify (CT-RN-09 a CT-RN-11)', () => {
     expect(out.width).toBe(240)
     expect(out.height).toBe(240)
     const draw = calls.find((c) => c.method === 'drawImage')!
-    expect(draw.args.slice(1)).toEqual([20, 20])
+    // 0016: desenhada com o tamanho explícito (no automático, o tamanho original)
+    expect(draw.args.slice(1)).toEqual([20, 20, 200, 200])
   })
 
   it('recorta a imagem pelos cantos arredondados', () => {
@@ -338,7 +340,8 @@ describe('exportSelection com acabamento (CT-RN-05 a CT-RN-08)', () => {
       background: 'graphite',
       padding: 10,
       rounded: true,
-      shadow: true
+      shadow: true,
+    outputSize: 'auto'
     }
     const semParametro = exportSelection(base(), [], selection, 'png', 90)
     const desligado = exportSelection(base(), [], selection, 'png', 90, off)
@@ -351,7 +354,8 @@ describe('exportSelection com acabamento (CT-RN-05 a CT-RN-08)', () => {
       background: 'graphite',
       padding: 10,
       rounded: true,
-      shadow: true
+      shadow: true,
+    outputSize: 'auto'
     }
     const url = exportSelection(base(), [], selection, 'png', 90, on)
     expect(url).toBe('data:image/png;w=240;h=240')
@@ -363,7 +367,8 @@ describe('exportSelection com acabamento (CT-RN-05 a CT-RN-08)', () => {
       background: 'none',
       padding: 5,
       rounded: true,
-      shadow: false
+      shadow: false,
+    outputSize: 'auto'
     }
     const url = exportSelection(base(), [], selection, 'jpg', 90, transparente)
     expect(url.startsWith('data:image/png')).toBe(true)
@@ -375,7 +380,8 @@ describe('exportSelection com acabamento (CT-RN-05 a CT-RN-08)', () => {
       background: 'graphite',
       padding: 5,
       rounded: true,
-      shadow: false
+      shadow: false,
+    outputSize: 'auto'
     }
     const url = exportSelection(base(), [], selection, 'jpg', 90, opaco)
     expect(url.startsWith('data:image/jpeg')).toBe(true)
@@ -387,11 +393,100 @@ describe('exportSelection com acabamento (CT-RN-05 a CT-RN-08)', () => {
       background: 'graphite',
       padding: 10,
       rounded: false,
-      shadow: false
+      shadow: false,
+    outputSize: 'auto'
     }
     calls = []
     exportSelection(base(), [annotationFactory.redact()], selection, 'png', 90, on)
     // a tarja é desenhada (fillRect da anotação) e depois vem o acabamento
     expect(calls.filter((c) => c.method === 'fillRect').length).toBeGreaterThanOrEqual(2)
+  })
+})
+
+// ---------------------------------------------------------------------------
+// 0017 — ferramentas novas
+// ---------------------------------------------------------------------------
+describe('renderAnnotations — ferramentas da 0017', () => {
+  const ctxOf = (c: HTMLCanvasElement): CanvasRenderingContext2D => c.getContext('2d')!
+
+  it('CT-NR-01: seta curva desenha uma quadrática com o controle deslocado e a ponta', () => {
+    const c = canvasOf(300, 300)
+    renderAnnotations(ctxOf(c), c, [
+      { kind: 'shape', tool: 'curve', start: { x: 0, y: 100 }, end: { x: 200, y: 100 }, color: '#ef4444', strokeWidth: 4 }
+    ])
+    const q = calls.find((k) => k.method === 'quadraticCurveTo')!
+    expect(q.args).toEqual([100, 50, 200, 100])
+    // ponta da seta: duas linhas saindo do fim
+    expect(calls.filter((k) => k.method === 'lineTo').length).toBeGreaterThanOrEqual(2)
+  })
+
+  it('CT-NR-02: régua escreve a medida em px no meio, num rótulo escuro', () => {
+    const c = canvasOf(400, 200)
+    renderAnnotations(ctxOf(c), c, [
+      { kind: 'shape', tool: 'ruler', start: { x: 10, y: 50 }, end: { x: 250, y: 50 }, color: '#2563eb', strokeWidth: 4 }
+    ])
+    const text = calls.find((k) => k.method === 'fillText')!
+    expect(text.args[0]).toBe('240 px')
+    expect(text.args[1]).toBe(130)
+    const label = calls.find((k) => k.method === 'fill')!
+    expect(label.state.fillStyle).toBe('rgba(17, 17, 17, 0.9)')
+  })
+
+  it('CT-NR-03: balão desenha a ponta, a caixa e o texto com cor que contrasta', () => {
+    const c = canvasOf(400, 300)
+    renderAnnotations(ctxOf(c), c, [
+      { kind: 'callout', tail: { x: 30, y: 250 }, at: { x: 20, y: 40 }, text: 'Clique aqui', color: '#facc15', fontSize: 20 }
+    ])
+    const fills = calls.filter((k) => k.method === 'fill')
+    expect(fills).toHaveLength(2) // ponta + caixa
+    expect(fills[0].state.fillStyle).toBe('#facc15')
+    const text = calls.find((k) => k.method === 'fillText')!
+    expect(text.args[0]).toBe('Clique aqui')
+    expect(text.state.fillStyle).toBe('#0f172a') // amarelo é claro: texto escuro
+  })
+
+  it('CT-NR-04: balão com cor escura usa texto branco; ponto dentro da caixa não tem ponta', () => {
+    const c = canvasOf(400, 300)
+    renderAnnotations(ctxOf(c), c, [
+      { kind: 'callout', tail: { x: 25, y: 45 }, at: { x: 20, y: 40 }, text: 'Oi', color: '#18181b', fontSize: 20 }
+    ])
+    expect(calls.filter((k) => k.method === 'fill')).toHaveLength(1)
+    expect(calls.find((k) => k.method === 'fillText')!.state.fillStyle).toBe('#ffffff')
+  })
+
+  it('CT-NR-05: lupa amplia a região de origem dentro de um círculo, sem suavizar', () => {
+    const c = canvasOf(600, 400)
+    renderAnnotations(ctxOf(c), c, [
+      { kind: 'magnify', source: { x: 100, y: 100, width: 40, height: 20 }, center: { x: 300, y: 110 }, zoom: 2, color: '#ef4444' }
+    ])
+    const draw = calls.find((k) => k.method === 'drawImage')!
+    expect(draw.args.slice(1)).toEqual([100, 100, 40, 20, 260, 90, 80, 40])
+    expect(draw.state.imageSmoothingEnabled).toBe(false)
+    expect(calls.some((k) => k.method === 'clip')).toBe(true)
+    expect(calls.filter((k) => k.method === 'arc').length).toBeGreaterThanOrEqual(2)
+  })
+})
+
+// ---------------------------------------------------------------------------
+// 0016 — tamanho fixo
+// ---------------------------------------------------------------------------
+describe('applyBeautify — tamanho fixo (0016)', () => {
+  it('CT-NR-06: canvas no tamanho escolhido e a captura escalada e centralizada', () => {
+    const source = canvasOf(800, 400)
+    calls = []
+    const out = applyBeautify(source, {
+      enabled: true,
+      background: 'graphite',
+      padding: 0,
+      rounded: false,
+      shadow: false,
+      outputSize: 'og'
+    })
+    expect(out.width).toBe(1200)
+    expect(out.height).toBe(630)
+    const draw = calls.find((k) => k.method === 'drawImage')!
+    // 800×400 cabe em 1200×630 escalado 1,5× → 1200×600, centralizado na vertical
+    expect(draw.args.slice(1)).toEqual([0, 15, 1200, 600])
+    expect(calls.find((k) => k.method === 'fillRect')!.args).toEqual([0, 0, 1200, 630])
   })
 })

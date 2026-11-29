@@ -54,6 +54,12 @@
 - [2026-10-13] [Líder] Qualquer foto do estado do desktop (lista de janelas) deve ser tirada **no mesmo instante** da captura congelada e **antes** de criar os overlays: o empilhamento casa com a imagem e as janelas do próprio app não entram na lista.
 - [2026-10-13] [Tester] Verificação do app **empacotado** sem instalar: `npx electron-builder --win --dir` e `electron.launch({ executablePath: release/win-unpacked/ArcanShot.exe })`; `window.arcanshot.*` pode ser chamado do `page.evaluate` das janelas do próprio app para exercitar a cadeia main→renderer real.
 - [2026-10-09] [Líder] PDF da sequência usa 1 px = 1 pt (desde a 0005): prints grandes viram páginas fisicamente enormes. Tamanho físico (A4/Carta) ficou fora de escopo da 0009.
+- [2026-11-29] [Líder] Emenda de captura com rolagem **não pode casar linhas inteiras**: o polegar da barra de rolagem desce enquanto o conteúdo sobe e muda todas as linhas. Comparar por **faixas verticais** (≤ 12 de 48 px) e votar no deslocamento; topo/base fixos são as linhas iguais por inteiro. Estrutura em `src/shared/stitch.ts`.
+- [2026-11-29] [Dev] Janela que precisa aparecer na tela mas **não nas fotos** (status da rolagem): `setContentProtection(true)` — o Windows a exclui do `desktopCapturer`.
+- [2026-11-29] [Dev] Janela frameless que precisa de roda e duplo clique (print fixado): **não** usar `-webkit-app-region: drag` (engole os dois). Arrastar à mão: o renderer mede o ponteiro e manda `dx, dy` ao main.
+- [2026-11-29] [Dev] Bash do Windows com aspas/acentos graves em `node -e` ou heredoc quebra com frequência: escrever o script `.mjs` no scratchpad com a ferramenta Write e rodar com `node`.
+- [2026-11-29] [Tester] Rolar/teclar de verdade no teste: `koffi` + `mouse_event`/`keybd_event` num spec Playwright descartável, **só com autorização do usuário** (mexe no mouse dele). Não manter na suíte.
+
 ## Glossário do Domínio
 - Overlay: janela frameless em tela cheia que exibe a captura congelada para seleção/edição.
 - Anotação: objeto desenhado sobre a captura (retângulo, elipse, seta, linha, texto, marcador, desfoque, numeração).

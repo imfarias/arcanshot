@@ -1,0 +1,95 @@
+@import '../shared/theme.css';
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+}
+
+html,
+body,
+#root {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: var(--veil);
+}
+
+.pin-root {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  cursor: grab;
+  user-select: none;
+  /* a moldura de seleção do app: a borda diz "isto é um print" */
+  outline: 1px solid var(--chrome-line);
+  outline-offset: -1px;
+}
+
+.pin-root:active {
+  cursor: grabbing;
+}
+
+.pin-image {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  pointer-events: none;
+}
+
+.pin-loading {
+  display: grid;
+  place-items: center;
+  height: 100%;
+  color: var(--muted);
+  font: 500 12px/1 var(--font-body);
+}
+
+/* barrinha de ações: só aparece com o mouse em cima (ou com foco de teclado) */
+.pin-bar {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  display: flex;
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid var(--chrome-line);
+  border-radius: 9px;
+  background: rgba(24, 24, 27, 0.92);
+  box-shadow: var(--bar-shadow);
+  opacity: 0;
+  transform: translateY(-2px);
+  transition:
+    opacity 160ms var(--ease-out),
+    transform 160ms var(--ease-out);
+  cursor: default;
+}
+
+.pin-root:hover .pin-bar,
+.pin-bar:focus-within {
+  opacity: 1;
+  transform: none;
+}
+
+.pin-btn {
+  display: grid;
+  place-items: center;
+  min-width: 28px;
+  height: 28px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--chrome-text);
+  font: 600 11px/1 var(--font-mono);
+  cursor: pointer;
+}
+
+.pin-btn:hover {
+  background: var(--chrome-line);
+  color: #fff;
+}
+
+.pin-opacity {
+  min-width: 42px;
+}

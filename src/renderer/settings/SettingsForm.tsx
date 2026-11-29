@@ -15,7 +15,8 @@ const FIELD_ORDER: (keyof AppSettings)[] = [
   'jpgQuality',
   'hotkeyArea',
   'hotkeyFull',
-  'hotkeyAll'
+  'hotkeyAll',
+  'hotkeyWindow'
 ]
 
 function errorTestId(field: string): string {
@@ -267,6 +268,19 @@ export function SettingsForm(): ReactNode {
               aria-invalid={!!errors.hotkeyAll}
             />
             {fieldError('hotkeyAll')}
+          </div>
+
+          <div className="field field-key">
+            <label htmlFor="hotkeyWindow">Capturar janela ativa</label>
+            <HotkeyInput
+              id="hotkeyWindow"
+              data-testid="settings-hotkey-window"
+              value={settings.hotkeyWindow}
+              onChange={(v) => update('hotkeyWindow', v)}
+              aria-describedby={errors.hotkeyWindow ? 'hotkeyWindow-error' : undefined}
+              aria-invalid={!!errors.hotkeyWindow}
+            />
+            {fieldError('hotkeyWindow')}
           </div>
         </div>
       </section>
