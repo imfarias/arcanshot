@@ -1,8 +1,21 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import type { PointerEvent as ReactPointerEvent, ReactNode } from 'react'
+import type { CSSProperties, PointerEvent as ReactPointerEvent, ReactNode } from 'react'
 import type { Annotation, OverlayInitData, Point, Rect, ToolId } from '@shared/types'
-import type { BeautifyOptions } from '@shared/beautify'
-import { beautifyFromSettings, pageBackground } from '@shared/beautify'
+import type { BeautifyOptions, BeautifyPreset } from '@shared/beautify'
+import {
+  applyPreset,
+  beautifyFromSettings,
+  pageBackground,
+  presetFromOptions,
+  removePreset,
+  upsertPreset
+} from '@shared/beautify'
+import {
+  CALLOUT_DEFAULT_OFFSET,
+  CALLOUT_MIN_TAIL,
+  MAGNIFY_ZOOM,
+  magnifyPlacement
+} from '@shared/annotationGeometry'
 import {
   clampRectToBounds,
   dipRectToOverlayCss,
@@ -15,7 +28,7 @@ import {
   rectIsMinSize,
   unionRect
 } from '@shared/geometry'
-import { pickWindowAt, toImageWindows } from '@shared/windowPick'
+import { pickWindowAt, toImageWindows, windowToImageRect } from '@shared/windowPick'
 import type { ImageWindow } from '@shared/windowPick'
 import {
   EditorState,
@@ -34,6 +47,7 @@ import type { StrokeKey } from './components/Toolbar'
 import { TextInputLayer } from './components/TextInputLayer'
 import { Magnifier } from './components/Magnifier'
 import { BeautifyPanel } from './components/BeautifyPanel'
+import { ColorPanel } from './components/ColorPanel'
 import { applyBeautify } from './lib/beautify'
 
 const MIN_SELECTION_DIP = 4
@@ -63,6 +77,8 @@ type OcrStatus =
   | { kind: 'error' }
 
 const OCR_TOAST_MS = 4000
+/** Lupa de destaque menor que isto (px de imagem) é descartada, como a tarja minúscula. */
+const MIN_MAGNIFY_PX = 8
 
 function ocrMessage(s: OcrStatus): string {
   switch (s.kind) {
@@ -120,6 +136,16 @@ export function Overlay(): ReactNode {
   const [ctrlHeld, setCtrlHeld] = useState(false)
   const [ocr, setOcr] = useState<OcrStatus | null>(null)
   const ocrTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  /** 0014: cores lidas pelo conta-gotas (as duas últimas). */
+  const [picks, setPicks] = useState<string[]>([])
+  /** 0016: presets de embelezar salvos. */
+  const [presets, setPresets] = useState<BeautifyPreset[]>([])
+  /** 0017: ponto apontado pelo balão que está sendo escrito (null = texto comum). */
+  const [calloutTail, setCalloutTail] = useState<Point | null>(null)
+  /** Aviso curto (fixar, rolagem): mesmo lugar do aviso do OCR. */
+  const [notice, setNotice] = useState<string | null>(null)
+  const noticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const [scrollBusy, setScrollBusy] = useState(false)
 
   const baseCanvasRef = useRef<HTMLCanvasElement | null>(null)
   const canvasRef = useRef<HTMLCanvasElement>(null)
@@ -193,8 +219,8 @@ export function Overlay(): ReactNode {
         base.width = img.naturalWidth
         base.height = img.naturalHeight
         ctx2(base).drawImage(img, 0, 0)
-        // redit: janela não é fullscreen — ajusta para caber sem cortar
-        if (data.mode === 'redit') {
+        // redit / resultado da rolagem: janela não é fullscreen — ajusta para caber sem cortar
+        if (data.mode === 'redit' || data.mode === 'scroll') {
           cssPerImageRef.current = Math.min(
             window.innerWidth / base.width,
             window.innerHeight / base.height
@@ -215,8 +241,16 @@ export function Overlay(): ReactNode {
         setWindowsImg(toImageWindows(data.windows, union, base.width / union.width))
       }
       setBeautify(beautifyFromSettings(data.settings))
+      setPresets(data.settings.beautifyPresets ?? [])
       setInit(data)
-      if (data.mode === 'area') {
+      if (data.mode === 'area' && data.preselect) {
+        // 0013: atalho da janela ativa: a janela em foco já vem selecionada, direto na edição
+        const union = unionRect(data.displays.map((d) => d.bounds))
+        const rect = windowToImageRect(data.preselect, union, base.width / union.width)
+        setSelection(clampRectToBounds(rect, { x: 0, y: 0, width: base.width, height: base.height }))
+        setPhase('edit')
+        void window.arcanshot.beginEdit()
+      } else if (data.mode === 'area') {
         setPhase('select')
       } else {
         setSelection({ x: 0, y: 0, width: base.width, height: base.height })
@@ -347,6 +381,78 @@ export function Overlay(): ReactNode {
     void window.arcanshot.cancelOverlay()
   }, [])
 
+  const showNotice = useCallback((text: string) => {
+    if (noticeTimerRef.current) clearTimeout(noticeTimerRef.current)
+    setNotice(text)
+    noticeTimerRef.current = setTimeout(() => setNotice(null), OCR_TOAST_MS)
+  }, [])
+
+  useEffect(
+    () => () => {
+      if (noticeTimerRef.current) clearTimeout(noticeTimerRef.current)
+    },
+    []
+  )
+
+  /** Seleção em DIP do desktop (só nas capturas ao vivo: a imagem cobre a união dos monitores). */
+  const selectionDip = useCallback((): Rect | undefined => {
+    const base = baseCanvasRef.current
+    if (!base || !selection || !init || init.mode === 'redit' || init.mode === 'scroll') return undefined
+    const union = unionRect(init.displays.map((d) => d.bounds))
+    const k = union.width / base.width
+    return {
+      x: union.x + selection.x * k,
+      y: union.y + selection.y * k,
+      width: selection.width * k,
+      height: selection.height * k
+    }
+  }, [selection, init])
+
+  // 0015: fixa o print (como o "copiar" exportaria) e fecha o editor
+  const handlePin = useCallback(async () => {
+    const dataUrl = getDataUrl()
+    if (!dataUrl) return
+    try {
+      const r = await window.arcanshot.pinImage(dataUrl, selectionDip())
+      if (!r.ok) showNotice(`Não foi possível fixar: ${r.error ?? 'erro desconhecido'}`)
+    } catch {
+      showNotice('Não foi possível fixar o print')
+    }
+  }, [getDataUrl, selectionDip, showNotice])
+
+  // 0018: o main esconde o editor, rola a região e abre o resultado num editor novo
+  const handleScrollCapture = useCallback(async () => {
+    const rect = selectionDip()
+    if (!rect || scrollBusy) return
+    setScrollBusy(true)
+    try {
+      const r = await window.arcanshot.scrollCapture(rect)
+      if (!r.ok) showNotice(`Rolagem: ${r.error ?? 'não foi possível capturar'}`)
+    } catch {
+      showNotice('Rolagem: não foi possível capturar')
+    } finally {
+      setScrollBusy(false)
+    }
+  }, [selectionDip, scrollBusy, showNotice])
+
+  const copyColorValue = useCallback((value: string) => {
+    try {
+      void Promise.resolve(window.arcanshot.copyColor(value)).catch(() => {})
+    } catch {
+      // a cópia é melhor-esforço; o painel continua
+    }
+  }, [])
+
+  // 0016: presets salvos nas settings (melhor-esforço, como o resto do embelezar)
+  const persistPresets = useCallback((list: BeautifyPreset[]) => {
+    setPresets(list)
+    try {
+      void Promise.resolve(window.arcanshot.saveSettings({ beautifyPresets: list })).catch(() => {})
+    } catch {
+      // silencioso (FA-5 da 0008)
+    }
+  }, [])
+
   // ---------- embelezamento ----------
 
   /**
@@ -375,7 +481,8 @@ export function Overlay(): ReactNode {
               beautifyBackground: next.background,
               beautifyPadding: next.padding,
               beautifyRounded: next.rounded,
-              beautifyShadow: next.shadow
+              beautifyShadow: next.shadow,
+              beautifyOutputSize: next.outputSize
             })
           ).catch(() => {})
         } catch {
@@ -517,7 +624,7 @@ export function Overlay(): ReactNode {
 
   function onPointerDown(e: ReactPointerEvent): void {
     if (phase === 'loading' || textPos) return
-    if ((e.target as HTMLElement).closest('.toolbar, .handle, .text-input-layer')) return
+    if ((e.target as HTMLElement).closest('.toolbar, .handle, .text-input-layer, .beautify-panel, .color-panel')) return
     const p = toImg(e)
 
     if (phase === 'select') {
@@ -538,6 +645,8 @@ export function Overlay(): ReactNode {
       // RN-05: o conta-gotas não cria anotação nem inicia arrasto.
       setColor(hoverColor)
       void window.arcanshot.copyColor(hoverColor)
+      // 0014: guarda as duas últimas para o painel (formatos e contraste)
+      setPicks((p) => [...p, hoverColor].slice(-2))
       return
     }
     if (tool === 'pencil') {
@@ -614,8 +723,27 @@ export function Overlay(): ReactNode {
           rect: clampRectToBounds(normalizeRect(drag.start, p), bounds),
           color
         })
-      } else if (tool === 'rect' || tool === 'ellipse' || tool === 'arrow' || tool === 'line' || tool === 'highlight') {
+      } else if (
+        tool === 'rect' ||
+        tool === 'ellipse' ||
+        tool === 'arrow' ||
+        tool === 'line' ||
+        tool === 'highlight' ||
+        tool === 'curve' ||
+        tool === 'ruler'
+      ) {
         setDraft({ kind: 'shape', tool, start: drag.start, end: p, color, strokeWidth })
+      } else if (tool === 'magnify') {
+        // 0017: a lupa aparece ao vivo enquanto a região é arrastada
+        const source = clampRectToBounds(normalizeRect(drag.start, p), bounds)
+        if (source.width >= 2 && source.height >= 2) {
+          // o círculo precisa caber na área capturada, senão sai cortado da imagem final
+          const { center } = magnifyPlacement(source, MAGNIFY_ZOOM, selection ?? bounds)
+          setDraft({ kind: 'magnify', source, center, zoom: MAGNIFY_ZOOM, color })
+        }
+      } else if (tool === 'callout') {
+        // 0017: guia do arrasto, da ponta até onde a caixa vai ficar
+        setDraft({ kind: 'shape', tool: 'line', start: drag.start, end: p, color, strokeWidth: Math.max(1, strokeWidth / 2) })
       }
     }
   }
@@ -642,7 +770,26 @@ export function Overlay(): ReactNode {
         setEditor((s) => addAnnotation(s, draft))
       }
       setDraft(null)
+    } else if (drag.type === 'draft-shape' && tool === 'callout') {
+      // 0017: soltar abre o campo de texto onde a caixa vai ficar; clique sem arrasto põe a
+      // caixa num deslocamento padrão da ponta.
+      const tail = drag.start
+      const end = draft && draft.kind === 'shape' ? draft.end : tail
+      const far = Math.hypot(end.x - tail.x, end.y - tail.y) >= CALLOUT_MIN_TAIL * pxScale
+      const at = far
+        ? end
+        : { x: tail.x + CALLOUT_DEFAULT_OFFSET.x * pxScale, y: tail.y + CALLOUT_DEFAULT_OFFSET.y * pxScale }
+      setDraft(null)
+      setCalloutTail(tail)
+      setTextPos(at)
     } else if (drag.type === 'draft-shape' && draft) {
+      if (draft.kind === 'magnify') {
+        if (draft.source.width >= MIN_MAGNIFY_PX && draft.source.height >= MIN_MAGNIFY_PX) {
+          setEditor((s) => addAnnotation(s, draft))
+        }
+        setDraft(null)
+        return
+      }
       // RN-13: tarja minúscula é descartada, mesmo critério do desfoque.
       const minPx = MIN_SELECTION_DIP * pxScale
       if (draft.kind === 'redact' && !rectIsMinSize(draft.rect, minPx)) {
@@ -699,6 +846,19 @@ export function Overlay(): ReactNode {
     TOOLBAR_GAP_CSS
   )
 
+  // Painéis da barra (embelezar, cores): abrem para cima quando falta espaço embaixo, e
+  // rolam por dentro se mesmo assim não couberem — nunca saem da tela.
+  const panelViewport = findViewportFor(
+    { x: toolbarPos.x, y: toolbarPos.y, width: toolbarSize.width, height: toolbarSize.height },
+    viewportsCssRef.current.length > 0
+      ? viewportsCssRef.current
+      : [{ x: 0, y: 0, width: window.innerWidth, height: window.innerHeight }]
+  )
+  const spaceBelow = panelViewport.y + panelViewport.height - (toolbarPos.y + toolbarSize.height) - 16
+  const spaceAbove = toolbarPos.y - panelViewport.y - 16
+  const panelsUp = spaceBelow < 460 && spaceAbove > spaceBelow
+  const panelMax = Math.max(220, (panelsUp ? spaceAbove : spaceBelow) - 8)
+
   // Dica de Ctrl+clique: topo e centro do monitor onde está o cursor (ou o primeiro).
   const hintViewport = (() => {
     const viewports = viewportsCssRef.current
@@ -725,6 +885,8 @@ export function Overlay(): ReactNode {
 
   // RN-21: sem embelezamento na re-edição de item da galeria.
   const showBeautify = init !== null && init.mode !== 'redit'
+  // 0018: rolar só faz sentido numa captura ao vivo (a tela real está atrás do editor)
+  const canScroll = init !== null && (init.mode === 'area' || init.mode === 'full' || init.mode === 'all')
 
   return (
     <div
@@ -778,6 +940,17 @@ export function Overlay(): ReactNode {
         </div>
       )}
 
+      {notice && !ocr && (
+        <div
+          className="overlay-hint"
+          role="status"
+          data-testid="editor-notice"
+          style={{ left: hintPos.x, top: hintPos.y }}
+        >
+          {notice}
+        </div>
+      )}
+
       {ocr && (
         <div
           className="overlay-hint"
@@ -820,8 +993,10 @@ export function Overlay(): ReactNode {
       {phase === 'edit' && (
         <div
           ref={toolbarWrapperRef}
-          className="toolbar-wrapper"
-          style={{ left: toolbarPos.x, top: toolbarPos.y }}
+          className={panelsUp ? 'toolbar-wrapper panels-up' : 'toolbar-wrapper'}
+          style={
+            { left: toolbarPos.x, top: toolbarPos.y, ['--panel-max' as string]: `${panelMax}px` } as CSSProperties
+          }
         >
           <Toolbar
             tool={tool}
@@ -837,6 +1012,9 @@ export function Overlay(): ReactNode {
             onCopy={handleCopy}
             onOcr={() => void handleOcr()}
             ocrBusy={ocr?.kind === 'busy'}
+            onPin={() => void handlePin()}
+            onScrollCapture={canScroll ? () => void handleScrollCapture() : undefined}
+            scrollBusy={scrollBusy}
             onSave={handleSave}
             onSaveAs={handleSaveAs}
             onCancel={handleCancel}
@@ -850,7 +1028,14 @@ export function Overlay(): ReactNode {
               options={beautify}
               onChange={handleBeautifyChange}
               renderPreview={renderBeautifyPreview}
+              presets={presets}
+              onApplyPreset={(preset) => handleBeautifyChange(applyPreset(beautify, preset))}
+              onSavePreset={(name) => persistPresets(upsertPreset(presets, presetFromOptions(name, beautify)))}
+              onDeletePreset={(name) => persistPresets(removePreset(presets, name))}
             />
+          )}
+          {tool === 'eyedropper' && picks.length > 0 && (
+            <ColorPanel picks={picks} onCopy={copyColorValue} onClear={() => setPicks([])} />
           )}
         </div>
       )}
@@ -872,12 +1057,22 @@ export function Overlay(): ReactNode {
           color={color}
           fontSizeCss={FONT_CSS[stroke]}
           onCommit={(text) => {
+            const tail = calloutTail
             setEditor((s) =>
-              addAnnotation(s, { kind: 'text', x: textPos.x, y: textPos.y, text, color, fontSize })
+              addAnnotation(
+                s,
+                tail
+                  ? { kind: 'callout', tail, at: { x: textPos.x, y: textPos.y }, text, color, fontSize }
+                  : { kind: 'text', x: textPos.x, y: textPos.y, text, color, fontSize }
+              )
             )
             setTextPos(null)
+            setCalloutTail(null)
           }}
-          onCancel={() => setTextPos(null)}
+          onCancel={() => {
+            setTextPos(null)
+            setCalloutTail(null)
+          }}
         />
       )}
     </div>

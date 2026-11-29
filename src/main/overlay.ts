@@ -5,13 +5,14 @@ import type {
   CaptureMode,
   DisplayInfo,
   OverlayInitData,
+  Rect,
   WindowInfo
 } from '@shared/types'
 import { selectCaptureWindows } from '@shared/windowPick'
 import { captureAllDisplays } from './capture'
 import type { DisplayCacheStore } from './displayCacheStore'
 import { pickCapturesForWindow, planOverlayWindows } from './overlayLayout'
-import { listWindows } from './windowList'
+import { foregroundWindow, listWindows } from './windowList'
 
 const overlayWindows = new Set<BrowserWindow>()
 const initDataByWebContents = new Map<number, OverlayInitData>()
@@ -35,6 +36,15 @@ export function closeAllOverlays(): void {
   }
   overlayWindows.clear()
   initDataByWebContents.clear()
+}
+
+/** Some com os overlays sem fechá-los (0018: a rolagem precisa ver a tela real). */
+export function hideOverlays(): void {
+  for (const win of overlayWindows) if (!win.isDestroyed()) win.hide()
+}
+
+export function showOverlays(): void {
+  for (const win of overlayWindows) if (!win.isDestroyed()) win.show()
 }
 
 export function closeOtherOverlays(keepWebContentsId: number): void {
@@ -145,7 +155,34 @@ function collectWindows(displays: DisplayInfo[]): WindowInfo[] {
   }
 }
 
-export async function startCapture(mode: CaptureMode, settings: AppSettings): Promise<void> {
+/**
+ * A janela em foco (0013), em DIP, ou undefined quando não há uma que valha (área de trabalho,
+ * barra de tarefas, ferramenta) — aí a seleção abre normal. Lida antes de criar os overlays.
+ */
+function collectForeground(displays: DisplayInfo[]): Rect | undefined {
+  try {
+    const fg = foregroundWindow()
+    if (!fg) return undefined
+    const screens = displays.map((d) => screen.dipToScreenRect(null, d.bounds))
+    const [w] = selectCaptureWindows([fg], { excludeHandles: new Set(), screens })
+    if (!w) return undefined
+    const dip = screen.screenToDipRect(null, w.rect)
+    return { x: dip.x, y: dip.y, width: dip.width, height: dip.height }
+  } catch {
+    return undefined
+  }
+}
+
+export interface CaptureOptions {
+  /** 0013: abrir já com a janela em foco selecionada (atalho da janela ativa). */
+  activeWindow?: boolean
+}
+
+export async function startCapture(
+  mode: CaptureMode,
+  settings: AppSettings,
+  options: CaptureOptions = {}
+): Promise<void> {
   if (isCapturing()) return
 
   // Usa displays do cache se disponíveis; caso contrário consulta o SO.
@@ -153,6 +190,7 @@ export async function startCapture(mode: CaptureMode, settings: AppSettings): Pr
   // mas captureAllDisplays() sempre usa screen.getAllDisplays() internamente para garantir
   // conteúdo visual correto.
   const displayInfos: DisplayInfo[] = _cacheStore?.load() ?? getAllDisplayInfos()
+  const preselect = mode === 'area' && options.activeWindow ? collectForeground(displayInfos) : undefined
   const windows = mode === 'area' ? collectWindows(displayInfos) : undefined
 
   type WinEntry = { win: BrowserWindow; readyPromise: Promise<void>; displayId: number | null }
@@ -191,7 +229,8 @@ export async function startCapture(mode: CaptureMode, settings: AppSettings): Pr
         mode,
         displays: pickCapturesForWindow(captures, displayId),
         settings,
-        ...(windows && windows.length > 0 ? { windows } : {})
+        ...(windows && windows.length > 0 ? { windows } : {}),
+        ...(preselect ? { preselect } : {})
       }
       initDataByWebContents.set(win.webContents.id, initData)
     }
@@ -210,4 +249,40 @@ export async function startCapture(mode: CaptureMode, settings: AppSettings): Pr
     closeAllOverlays()
     throw err
   }
+}
+
+/**
+ * Editor de imagem única (0018: o resultado da rolagem). Janela comum, 85% do monitor
+ * principal; o editor ajusta a imagem para caber, como na re-edição da galeria.
+ */
+export function openImageEditor(dataUrl: string, settings: AppSettings, mode: 'scroll'): void {
+  const primary = screen.getPrimaryDisplay()
+  const w = Math.round(primary.workArea.width * 0.85)
+  const h = Math.round(primary.workArea.height * 0.85)
+  const win = new BrowserWindow({
+    x: primary.workArea.x + Math.round((primary.workArea.width - w) / 2),
+    y: primary.workArea.y + Math.round((primary.workArea.height - h) / 2),
+    width: w,
+    height: h,
+    title: 'ArcanShot — Captura com rolagem',
+    show: false,
+    autoHideMenuBar: true,
+    backgroundColor: '#0f0f13',
+    webPreferences: {
+      preload: join(__dirname, '../preload/index.js'),
+      contextIsolation: true,
+      sandbox: true,
+      nodeIntegration: false
+    }
+  })
+  registerOverlayEntry(win, {
+    mode,
+    displays: [{ displayId: 0, bounds: { x: 0, y: 0, width: w, height: h }, scaleFactor: 1, dataUrl }],
+    settings
+  })
+  win.once('ready-to-show', () => {
+    win.show()
+    win.focus()
+  })
+  loadOverlayPage(win)
 }

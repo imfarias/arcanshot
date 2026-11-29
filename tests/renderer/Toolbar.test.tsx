@@ -105,7 +105,7 @@ describe('Toolbar — feature 0008 (CT-TB-10 a CT-TB-16)', () => {
   const NOVAS = [
     { id: 'pencil', label: 'Traço livre' },
     { id: 'redact', label: 'Tarja sólida' },
-    { id: 'eyedropper', label: 'Conta-gotas' }
+    { id: 'eyedropper', label: 'Conta-gotas e cores' }
   ]
 
   it('CT-TB-10: as 3 ferramentas novas são renderizadas com aria-label', () => {

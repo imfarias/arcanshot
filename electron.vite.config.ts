@@ -25,7 +25,8 @@ export default defineConfig({
         input: {
           overlay: resolve(__dirname, 'src/renderer/overlay/index.html'),
           settings: resolve(__dirname, 'src/renderer/settings/index.html'),
-          gallery: resolve(__dirname, 'src/renderer/gallery/index.html')
+          gallery: resolve(__dirname, 'src/renderer/gallery/index.html'),
+          pin: resolve(__dirname, 'src/renderer/pin/index.html')
         }
       }
     }

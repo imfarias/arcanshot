@@ -16,6 +16,8 @@ import { SettingsStore } from './settingsStore'
 import { dataUrlToBuffer, saveCapture, saveToPath, uniquePath } from './saveImage'
 import { buildPdf } from './pdfBuilder'
 import { recognizeDataUrl } from './ocr'
+import { openPin } from './pin'
+import { runScrollCapture } from './scrollCapture'
 import { closeAllOverlays, closeOtherOverlays, getInitData, startCapture } from './overlay'
 import {
   clearReditContext,
@@ -132,12 +134,49 @@ export function registerIpcHandlers(ctx: IpcContext): void {
     return { ok: true, chars: outcome.text.length, language: outcome.language }
   })
 
+  // 0015: fixa a imagem na tela e fecha o editor (como o copiar). Não entra na sequência:
+  // fixar é olhar, não guardar.
+  ipcMain.handle('editor:pin', (_event, dataUrl: unknown, bounds?: unknown) => {
+    if (typeof dataUrl !== 'string') return { ok: false, error: 'Imagem inválida' }
+    const b = bounds as Partial<Record<'x' | 'y' | 'width' | 'height', unknown>> | undefined
+    const anchor =
+      b && [b.x, b.y, b.width, b.height].every((v) => typeof v === 'number' && Number.isFinite(v))
+        ? { x: b.x as number, y: b.y as number, width: b.width as number, height: b.height as number }
+        : undefined
+    try {
+      openPin(dataUrl, anchor)
+      closeAllOverlays()
+      return { ok: true }
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) }
+    }
+  })
+
+  // 0018: rolagem automática da região selecionada (DIP).
+  ipcMain.handle('editor:scroll-capture', async (_event, rect: unknown) => {
+    const r = rect as Partial<Record<'x' | 'y' | 'width' | 'height', unknown>> | undefined
+    if (!r || ![r.x, r.y, r.width, r.height].every((v) => typeof v === 'number')) {
+      return { ok: false, error: 'Região inválida' }
+    }
+    return runScrollCapture(
+      { x: r.x as number, y: r.y as number, width: r.width as number, height: r.height as number },
+      ctx.store.load()
+    )
+  })
+
   // Diferente de `editor:copy`, NÃO fecha o overlay — o usuário segue anotando (RN-04).
-  ipcMain.handle('editor:copy-color', (_event, hex: string) => {
-    if (typeof hex !== 'string' || !/^#[0-9a-fA-F]{6}$/.test(hex)) {
+  // 0014: além do hex, rgb(...) e hsl(...) do painel de cores. Lista fechada de formatos:
+  // o texto vai para o clipboard da pessoa.
+  ipcMain.handle('editor:copy-color', (_event, color: string) => {
+    const ok =
+      typeof color === 'string' &&
+      (/^#[0-9a-fA-F]{6}$/.test(color) ||
+        /^rgb\(\d{1,3}, \d{1,3}, \d{1,3}\)$/.test(color) ||
+        /^hsl\(\d{1,3}, \d{1,3}%, \d{1,3}%\)$/.test(color))
+    if (!ok) {
       return { ok: false, error: 'Cor inválida' }
     }
-    const value = hex.toUpperCase()
+    const value = color.startsWith('#') ? color.toUpperCase() : color
     try {
       clipboard.writeText(value)
       notify(ctx.store.load(), 'ArcanShot', `Cor ${value} copiada`)

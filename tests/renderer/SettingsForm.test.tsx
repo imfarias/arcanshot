@@ -28,6 +28,14 @@ function mockApi(overrides: Partial<ArcanshotApi> = {}): ArcanshotApi {
     saveImage: vi.fn(),
     saveImageAs: vi.fn(),
     ocrImage: vi.fn(),
+    pinImage: vi.fn().mockResolvedValue({ ok: true }),
+    pinInit: vi.fn().mockResolvedValue(null),
+    pinClose: vi.fn(),
+    pinCopy: vi.fn().mockResolvedValue({ ok: true }),
+    pinZoom: vi.fn(),
+    pinSetOpacity: vi.fn(),
+    pinMoveBy: vi.fn(),
+    scrollCapture: vi.fn().mockResolvedValue({ ok: true, frames: 3 }),
     getVersion: vi.fn().mockResolvedValue('0.1.0'),
     galleryInit: vi.fn(),
     gallerySaveAll: vi.fn(),
@@ -219,5 +227,39 @@ describe('SettingsForm — páginas do PDF com o mesmo tamanho (0009)', () => {
     await user.click(screen.getByTestId('settings-save'))
     expect(await screen.findByTestId('settings-global-error')).toHaveTextContent(/erro/i)
     expect(screen.getByTestId('settings-pdf-uniform-size')).toBeChecked()
+  })
+})
+
+describe('SettingsForm — atalho da janela ativa (0013)', () => {
+  it('CT-FC-30: mostra o atalho e envia a troca no salvar', async () => {
+    const { api } = await renderForm(
+      mockApi({ getSettings: vi.fn().mockResolvedValue(settingsFactory({ hotkeyWindow: 'Alt+PrintScreen' })) })
+    )
+    const field = screen.getByTestId('settings-hotkey-window')
+    expect(field).toHaveValue('Alt+PrintScreen')
+    expect(screen.getByLabelText('Capturar janela ativa')).toBe(field)
+
+    const user = userEvent.setup()
+    await user.click(field)
+    await user.keyboard('{Control>}{Alt>}w{/Alt}{/Control}')
+    await user.click(screen.getByTestId('settings-save'))
+    await screen.findByTestId('settings-success')
+    expect(api.saveSettings).toHaveBeenCalledWith(expect.objectContaining({ hotkeyWindow: 'Ctrl+Alt+W' }))
+  })
+
+  it('CT-FC-31: atalho repetido com outro mostra o erro no campo e não salva', async () => {
+    const { api } = await renderForm(
+      mockApi({
+        getSettings: vi
+          .fn()
+          .mockResolvedValue(settingsFactory({ hotkeyArea: 'PrintScreen', hotkeyWindow: 'Alt+PrintScreen' }))
+      })
+    )
+    const user = userEvent.setup()
+    await user.click(screen.getByTestId('settings-hotkey-window'))
+    await user.keyboard('{PrintScreen}')
+    await user.click(screen.getByTestId('settings-save'))
+    expect(await screen.findByTestId('settings-error-hotkey-window')).toHaveTextContent(/duplicado/i)
+    expect(api.saveSettings).not.toHaveBeenCalled()
   })
 })

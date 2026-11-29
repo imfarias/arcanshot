@@ -4,9 +4,10 @@ Captura de tela para Windows, do PrintScreen ao chat em segundos. Anote, desfoqu
 privado e deixe o print pronto para compartilhar. Tudo fica no seu computador: sem conta,
 sem nuvem, sem rastreamento.
 
-- **Rápido:** área, tela atual ou todos os monitores, com atalhos globais e o app na bandeja.
-- **Claro:** setas, retângulos, elipses, linhas, texto, marcador, desfoque, tarja e numeração de passos.
-- **Bonito:** fundo, margem, sombra e cantos arredondados direto no editor.
+- **Rápido:** área, janela ativa, tela atual ou todos os monitores, com atalhos globais e o app na bandeja.
+- **Longo:** captura com rolagem que emenda a página inteira numa imagem só.
+- **Claro:** setas (retas e curvas), retângulos, elipses, linhas, régua, texto, balão, lupa, marcador, desfoque, tarja e numeração de passos.
+- **Bonito:** fundo, margem, sombra e cantos arredondados direto no editor, com presets salvos e tamanho final para redes (OG, quadrado, wide, story).
 
 Site: [arcanshot.vfconsultoria.dev](https://arcanshot.vfconsultoria.dev)
 
@@ -36,6 +37,7 @@ npm run dist
 | Ação | Atalho |
 |---|---|
 | Capturar área | `PrintScreen` |
+| Capturar a janela ativa | `Alt+PrintScreen` |
 | Capturar tela atual | `Ctrl+PrintScreen` |
 | Capturar todos os monitores | `Shift+PrintScreen` |
 
@@ -43,6 +45,14 @@ Na seleção de área, segure `Ctrl` para destacar a janela sob o mouse e clique
 
 Para pegar o **texto** de um print, use o botão de OCR do editor (ou `Ctrl+Shift+C`): ele lê a
 área selecionada com o reconhecimento de texto do próprio Windows, 100% offline, e copia como texto.
+
+Também no editor:
+
+- **Captura com rolagem:** selecione a área que rola e clique no botão de rolagem; o app rola sozinho e
+  emenda tudo (`Esc` para parar).
+- **Fixar na tela:** deixa o print flutuando por cima das janelas. Arraste para mover, roda do mouse
+  para ampliar, duplo clique ou `Esc` fecha.
+- **Conta-gotas e cores:** HEX, RGB e HSL para copiar e o contraste WCAG (AA/AAA) entre duas cores.
 
 No editor: `Ctrl+C` copia, `Ctrl+S` salva, `Ctrl+Shift+S` salvar como, `Ctrl+Z`/`Ctrl+Y`
 desfaz/refaz, `Esc` cancela.

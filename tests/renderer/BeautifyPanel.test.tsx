@@ -13,7 +13,8 @@ const OPTIONS: BeautifyOptions = {
   background: 'graphite',
   padding: 6,
   rounded: true,
-  shadow: true
+  shadow: true,
+    outputSize: 'auto'
 }
 
 function setup(
