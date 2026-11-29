@@ -7,7 +7,10 @@ DOMAIN="${1:-arcanshot.vfconsultoria.dev}"
 GATEWAY="vf-shared-gateway"
 NS="istio-system"
 
-if kubectl -n "$NS" get gateway "$GATEWAY" -o jsonpath='{.spec.servers[*].hosts[*]}' | tr ' ' '\n' | grep -qx "$DOMAIN"; then
+# Lê os hosts numa variável antes de procurar: com pipefail, `... | tr | grep -q` falha quando o
+# grep acha e sai cedo (o tr leva "Broken pipe") e o script tentava adicionar o servidor de novo.
+HOSTS="$(kubectl -n "$NS" get gateway "$GATEWAY" -o jsonpath='{.spec.servers[*].hosts[*]}')"
+if [[ " $HOSTS " == *" $DOMAIN "* ]]; then
   echo "gateway: $DOMAIN já configurado"
   exit 0
 fi
